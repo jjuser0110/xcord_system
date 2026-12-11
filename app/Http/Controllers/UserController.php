@@ -28,15 +28,44 @@ class UserController extends Controller
         });
     }
 
-    public function index()
+    public function index(Request $request)
     {
+        $status = $request->input('status', 'all');
+
         $query = User::with('country')->where('id', '!=', 2)->whereHas('role', function ($q) {
                     $q->whereIn('name', ['company_staff', 'staff_viewer']);
                 });
         $this->scopeByCountry($query);
+
+        if ($status === 'active') {
+            $query->where('is_active', 1);
+        } elseif ($status === 'inactive') {
+            $query->where(function ($q) {
+                $q->where('is_active', '!=', 1)->orWhereNull('is_active');
+            });
+        } else {
+            $status = 'all';
+        }
+
         $users = $query->latest()->get();
 
-        return view('user.index')->with('users', $users);
+        return view('user.index')->with('users', $users)->with('status', $status);
+    }
+
+    public function toggleStatus(User $user)
+    {
+        if ($user->id === Auth::id()) {
+            return redirect()->back()->with('error', 'You cannot deactivate your own account.');
+        }
+
+        $user->is_active = $user->is_active == 1 ? 0 : 1;
+        $user->save();
+
+        $message = $user->is_active == 1
+            ? 'User ' . $user->username . ' activated successfully.'
+            : 'User ' . $user->username . ' deactivated successfully. They can no longer log in.';
+
+        return redirect()->back()->withSuccess($message);
     }
 
     public function create()
