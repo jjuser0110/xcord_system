@@ -117,7 +117,7 @@ class CountryController extends Controller
                 'active_country_name' => 'All Countries'
             ]);
 
-            return redirect()->route('home', ['country' => 'ALL'])->with('success', 'Switched context to All Countries');
+            return redirect($this->stayOnPage())->with('success', 'Switched context to All Countries');
         }
 
         // Handle normal country switch
@@ -129,6 +129,40 @@ class CountryController extends Controller
             'active_country_name' => $country->name
         ]);
 
-        return redirect()->route('home', ['country' => $country->currency_code])->with('success', 'Switched context to ' . $country->name);
+        return redirect($this->stayOnPage())->with('success', 'Switched context to ' . $country->label);
+    }
+
+    /**
+     * After switching company, stay on the page the user was on.
+     * A page about one record (edit / log / view of a bank account etc.) belongs to the old company,
+     * so go to that module's list instead. Falls back to the dashboard.
+     */
+    private function stayOnPage(): string
+    {
+        $previous = url()->previous();
+        $home = route('home');
+
+        $parts = parse_url($previous);
+        $appHost = parse_url(url('/'), PHP_URL_HOST);
+        if (!$parts || ($parts['host'] ?? $appHost) !== $appHost) {
+            return $home;
+        }
+
+        $path = '/' . trim($parts['path'] ?? '', '/');
+        if ($path === '/' || str_starts_with($path, '/country/switch') || $path === '/login') {
+            return $home;
+        }
+
+        // e.g. /bank_setting/edit/5, /transaction/log/3 -> /bank_setting/index, /transaction/index
+        if (preg_match('#^/([a-z_]+)/(?!index\b)[a-z_\-]+/\d+#i', $path, $m) || preg_match('#^/([a-z_]+)/\d+#i', $path, $m)) {
+            return url($m[1] . '/index');
+        }
+
+        // Keep filters (month, date...), but drop ones pointing at a single bank account
+        $query = [];
+        parse_str($parts['query'] ?? '', $query);
+        $query = array_filter($query, fn ($key) => stripos($key, 'bank_setting') === false && $key !== 'country', ARRAY_FILTER_USE_KEY);
+
+        return url($path) . ($query ? '?' . http_build_query($query) : '');
     }
 }
