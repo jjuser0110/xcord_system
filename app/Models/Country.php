@@ -25,6 +25,14 @@ class Country extends Model
     }
 
     /**
+     * Label that tells apart companies sharing a currency, e.g. "Company B (MYR)".
+     */
+    public function getLabelAttribute()
+    {
+        return $this->name . ' (' . $this->currency_code . ')';
+    }
+
+    /**
      * Relationship: The user who created this country.
      */
     public function created_by()

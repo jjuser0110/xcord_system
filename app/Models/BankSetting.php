@@ -59,6 +59,11 @@ class BankSetting extends Model
         return $this->hasMany(Transaction::class, 'bank_setting_id');
     }
 
+    public function moves()
+    {
+        return $this->hasMany(BankSettingMove::class, 'bank_setting_id')->latest('id');
+    }
+
     public function getCurrentBalanceAttribute()
     {
         $latestLog = BankLog::where('bank_setting_id', $this->id)

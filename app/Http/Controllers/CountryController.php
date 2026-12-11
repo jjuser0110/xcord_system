@@ -8,6 +8,7 @@ use App\Models\Country;
 use App\Models\Purpose;
 use App\Models\Transaction;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\Support\Facades\Auth;
 
 // Master Setting just open for superadmin
@@ -23,7 +24,7 @@ class CountryController extends Controller
                 }
             }
             return $next($request);
-        });
+        })->except(['switch']); // switch checks its own access: staff may switch between their companies
     }
 
     public function index()
@@ -40,8 +41,9 @@ class CountryController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'currency_code' => 'required|string|max:255|unique:countries,currency_code',
+            // Two companies may share a currency (e.g. two MYR companies), so the name tells them apart
+            'name' => ['required', 'string', 'max:255', Rule::unique('countries', 'name')->whereNull('deleted_at')],
+            'currency_code' => 'required|string|max:255',
         ]);
 
         Country::create([
@@ -66,8 +68,8 @@ class CountryController extends Controller
     public function update(Request $request, Country $country)
     {
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'currency_code' => 'required|string|max:255|unique:countries,currency_code,' . $country->id,
+            'name' => ['required', 'string', 'max:255', Rule::unique('countries', 'name')->ignore($country->id)->whereNull('deleted_at')],
+            'currency_code' => 'required|string|max:255',
         ]);
 
         $country->update($validated);
@@ -102,24 +104,29 @@ class CountryController extends Controller
     public function switch($id)
     {
         $user = Auth::user();
+        $allowed = $user->allowedCountryIds(); // null = Super Admin, sees everything
 
-        if (!optional($user->role)->title == 'Super Admin' && !$user->hasRole('Super Admin')) {
-            abort(403, 'Unauthorized action.');
-        }
-
-        // Handle "See All" selection
+        // Handle "See All" selection (staff: all of *their* companies)
         if ($id === 'no') {
+            if ($allowed !== null && count($allowed) < 2) {
+                abort(403, 'Unauthorized action.');
+            }
+
             session([
                 'active_country_id'   => 'no',
                 'active_country_code' => 'ALL',
-                'active_country_name' => 'All Countries'
+                'active_country_name' => $allowed === null ? 'All Countries' : 'All My Companies'
             ]);
 
-            return redirect()->route('home', ['country' => 'ALL'])->with('success', 'Switched context to All Countries');
+            return redirect($this->stayOnPage())->with('success', 'Switched context to All Countries');
         }
 
         // Handle normal country switch
         $country = Country::where('id', $id)->where('is_active', 1)->firstOrFail();
+
+        if (!$user->canViewCountry($country->id)) {
+            abort(403, 'Unauthorized action.');
+        }
 
         session([
             'active_country_id'   => $country->id,
@@ -127,6 +134,40 @@ class CountryController extends Controller
             'active_country_name' => $country->name
         ]);
 
-        return redirect()->route('home', ['country' => $country->currency_code])->with('success', 'Switched context to ' . $country->name);
+        return redirect($this->stayOnPage())->with('success', 'Switched context to ' . $country->label);
+    }
+
+    /**
+     * After switching company, stay on the page the user was on.
+     * A page about one record (edit / log / view of a bank account etc.) belongs to the old company,
+     * so go to that module's list instead. Falls back to the dashboard.
+     */
+    private function stayOnPage(): string
+    {
+        $previous = url()->previous();
+        $home = route('home');
+
+        $parts = parse_url($previous);
+        $appHost = parse_url(url('/'), PHP_URL_HOST);
+        if (!$parts || ($parts['host'] ?? $appHost) !== $appHost) {
+            return $home;
+        }
+
+        $path = '/' . trim($parts['path'] ?? '', '/');
+        if ($path === '/' || str_starts_with($path, '/country/switch') || $path === '/login') {
+            return $home;
+        }
+
+        // e.g. /bank_setting/edit/5, /transaction/log/3 -> /bank_setting/index, /transaction/index
+        if (preg_match('#^/([a-z_]+)/(?!index\b)[a-z_\-]+/\d+#i', $path, $m) || preg_match('#^/([a-z_]+)/\d+#i', $path, $m)) {
+            return url($m[1] . '/index');
+        }
+
+        // Keep filters (month, date...), but drop ones pointing at a single bank account
+        $query = [];
+        parse_str($parts['query'] ?? '', $query);
+        $query = array_filter($query, fn ($key) => stripos($key, 'bank_setting') === false && $key !== 'country', ARRAY_FILTER_USE_KEY);
+
+        return url($path) . ($query ? '?' . http_build_query($query) : '');
     }
 }

@@ -116,6 +116,7 @@ class TransactionController extends Controller
 
     public function log(Request $request, BankSetting $bank_setting)
     {
+        $this->ensureCanViewCountry($bank_setting->country_id);
         $currentMonth = $request->input('month', Carbon::now()->format('Y-m'));
 
         $query = Transaction::with(['purpose', 'creator'])
@@ -197,6 +198,15 @@ class TransactionController extends Controller
             'items.*.remark_1'       => 'nullable|string',
             'items.*.remark_2'       => 'nullable|string',
         ]);
+
+        // Only accounts of companies this user may see can be used
+        $usedBankIds = collect($request->input('transfers', []))
+            ->flatMap(fn ($t) => [$t['source_bank_id'] ?? null, $t['target_bank_id'] ?? null])
+            ->push($request->input('bank_setting_id'))
+            ->filter()
+            ->unique();
+        BankSetting::whereIn('id', $usedBankIds)->pluck('country_id')->unique()
+            ->each(fn ($countryId) => $this->ensureCanViewCountry($countryId));
 
         DB::beginTransaction();
         try {
@@ -447,6 +457,7 @@ class TransactionController extends Controller
 
     public function edit(Request $request, Transaction $transaction)
     {
+        $this->ensureCanViewCountry($transaction->country_id);
         $isView = $request->query('mode') === 'view';
         // Enforce "Today Only" edit rule
         if (!Carbon::parse($transaction->created_at)->isToday() && !$isView) {
@@ -494,6 +505,7 @@ class TransactionController extends Controller
 
     public function update(Request $request, Transaction $transaction)
     {
+        $this->ensureCanViewCountry($transaction->country_id);
         // Enforce "Today Only" edit rule based on creation date
         if (!Carbon::parse($transaction->created_at)->isToday()) {
             return redirect()->back()->with('error', 'Only transactions created today can be edited.');
@@ -577,6 +589,7 @@ class TransactionController extends Controller
 
     public function destroy(Transaction $transaction)
     {
+        $this->ensureCanViewCountry($transaction->country_id);
         // Enforce "Today Only" deletion rule
         if (!Carbon::parse($transaction->created_at)->isToday()) {
             return redirect()->back()->with('error', 'Only transactions created today can be deleted.');
@@ -714,6 +727,7 @@ class TransactionController extends Controller
 
     public function exportLog(Request $request, BankSetting $bank_setting)
     {
+        $this->ensureCanViewCountry($bank_setting->country_id);
         $currentMonth = $request->input('month', Carbon::now()->format('Y-m'));
 
         $transactions = Transaction::with(['purpose', 'creator'])
@@ -768,27 +782,7 @@ class TransactionController extends Controller
      */
     public function filterScopeByCountry($query, $column = 'country_id')
     {
-        $user = auth()->user();
-        if (!$user) {
-            return $query;
-        }
-
-        $roleName = optional($user->role)->name;
-        $isSuperAdmin = ($user->role_id === 1 || $roleName === 'superadmin');
-        $activeCountryId = session('active_country_id');
-
-        if ($isSuperAdmin) {
-            if ($activeCountryId && $activeCountryId !== 'no') {
-                $query->where($column, $activeCountryId);
-            }
-        } else {
-            if ($activeCountryId && $activeCountryId !== 'no') {
-                $query->where($column, $activeCountryId);
-            } elseif ($user->country_id) {
-                $query->where($column, $user->country_id);
-            }
-        }
-
-        return $query;
+        // Same company rules as every other page (staff only see their allowed companies)
+        return $this->scopeByCountry($query, $column);
     }
 }

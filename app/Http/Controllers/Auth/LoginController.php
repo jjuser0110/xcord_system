@@ -56,14 +56,13 @@ class LoginController extends Controller
 
             return redirect()->route('login')->withErrors('Your account has been locked. Please contact your Boss!');
         }else{
-            if (optional($user->role)->title == 'Super Admin' || optional($user->role)->name == 'superadmin') {
-                if ($user->country) {
-                    session([
-                        'active_country_id'   => $user->country_id,
-                        'active_country_code' => $user->country->currency_code,
-                        'active_country_name' => $user->country->name
-                    ]);
-                }
+            // Everyone starts on their main company; staff with more companies can switch from the top bar
+            if ($user->country) {
+                session([
+                    'active_country_id'   => $user->country_id,
+                    'active_country_code' => $user->country->currency_code,
+                    'active_country_name' => $user->country->name
+                ]);
             }
             return redirect()->route('home')->withSuccess('Successfully Login');
         }

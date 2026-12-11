@@ -57,13 +57,14 @@ class BankController extends Controller
                 'required',
                 'string',
                 'max:255',
-                Rule::unique('banks', 'bank_name')->whereNull('deleted_at'),
+                // Unique within the company: each company keeps its own bank list
+                Rule::unique('banks', 'bank_name')->where('country_id', $request->country_id)->whereNull('deleted_at'),
             ],
             'short_name' => [
                 'required',
                 'string',
                 'max:255',
-                Rule::unique('banks', 'short_name')->whereNull('deleted_at'),
+                Rule::unique('banks', 'short_name')->where('country_id', $request->country_id)->whereNull('deleted_at'),
             ],
             'country_id' => 'required|exists:countries,id',
         ]);
@@ -95,13 +96,13 @@ class BankController extends Controller
                 'required',
                 'string',
                 'max:255',
-                Rule::unique('banks', 'bank_name')->ignore($bank->id)->whereNull('deleted_at'),
+                Rule::unique('banks', 'bank_name')->ignore($bank->id)->where('country_id', $request->country_id ?? $bank->country_id)->whereNull('deleted_at'),
             ],
             'short_name' => [
                 'required',
                 'string',
                 'max:255',
-                Rule::unique('banks', 'short_name')->ignore($bank->id)->whereNull('deleted_at'),
+                Rule::unique('banks', 'short_name')->ignore($bank->id)->where('country_id', $request->country_id ?? $bank->country_id)->whereNull('deleted_at'),
             ],
             'country_id' => 'required|exists:countries,id',
         ]);
