@@ -30,7 +30,12 @@
                         <i class="bx bx-globe fs-5"></i>
                         </span>
                         <span class="align-middle fw-semibold d-none d-lg-inline-block">
-                        {{ session('active_country_code', Auth::user()->country->currency_code ?? 'Select') }}
+                        {{-- Show company name too: two companies can share one currency (e.g. two MYR) --}}
+                        @if(session('active_country_code') && session('active_country_code') !== 'ALL')
+                            {{ session('active_country_name') }} ({{ session('active_country_code') }})
+                        @else
+                            {{ session('active_country_code', Auth::user()->country->label ?? 'Select') }}
+                        @endif
                         </span>
                     </a>
                     <ul class="dropdown-menu dropdown-menu-end shadow-sm">
@@ -68,7 +73,7 @@
                         <i class="bx bx-map-pin fs-5"></i>
                         </span>
                         <span class="align-middle d-none d-lg-inline-block text-muted">
-                        {{ Auth::user()->country->currency_code ?? 'N/A' }}
+                        {{ Auth::user()->country->label ?? 'N/A' }}
                         </span>
                     </a>
                     @endif

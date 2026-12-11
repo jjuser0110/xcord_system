@@ -10,6 +10,7 @@ use App\Models\Purpose;
 use App\Models\Transaction;
 use App\Models\BankPhoneNumber;
 use App\Models\BankSnapshot;
+use App\Models\BankSettingMove;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use App\Traits\CountryScopeTrait;
@@ -25,7 +26,7 @@ class BankSettingController extends Controller
     {
         // Apply the check to actions that modify data or amounts
         $this->middleware(\App\Http\Middleware\CheckSnapshotRunning::class)
-            ->only(['store', 'update', 'updateAmount', 'destroy']);
+            ->only(['store', 'update', 'updateAmount', 'destroy', 'move']);
 
         $this->middleware(function ($request, $next) {
             if (auth()->check()) {
@@ -40,9 +41,12 @@ class BankSettingController extends Controller
 
     public function index(Request $request)
     {
-        $query = BankSetting::with(['bank', 'country', 'phoneNumbers']);
+        $query = BankSetting::with(['bank', 'country', 'phoneNumbers', 'moves.fromCountry', 'moves.toCountry', 'moves.movedBy']);
         $this->scopeByCountry($query);
         $bank_settings = $query->ordered()->get();
+
+        // Companies an account can be moved to: other active companies with the same currency
+        $moveTargets = Country::where('is_active', 1)->orderBy('name')->get()->groupBy('currency_code');
 
         // Get purposes matching country session context for the amount-adjustment modal
         $activeCountryId = session('active_country_id');
@@ -57,7 +61,7 @@ class BankSettingController extends Controller
         }
         $purposes = $purposesQuery->where('is_active', 1)->get();
 
-        return view('bank_setting.index', compact('bank_settings', 'purposes'));
+        return view('bank_setting.index', compact('bank_settings', 'purposes', 'moveTargets'));
     }
 
     public function reorder(Request $request)
@@ -90,6 +94,85 @@ class BankSettingController extends Controller
 
         return redirect()->route('bank_setting.index')
             ->with('success', 'Bank account arrangement saved successfully.');
+    }
+
+    /**
+     * Move a bank account, with all of its history, to another company that uses the same currency.
+     * The account belongs to one company at a time and can be moved back later the same way.
+     */
+    public function move(Request $request, BankSetting $bank_setting)
+    {
+        $validated = $request->validate([
+            'to_country_id' => 'required|integer|exists:countries,id',
+            'remark'        => 'nullable|string|max:1000',
+        ]);
+
+        $from = $bank_setting->country;
+        $to   = Country::where('id', $validated['to_country_id'])->where('is_active', 1)->first();
+
+        if (!$to || !$from || $to->id == $from->id) {
+            return redirect()->route('bank_setting.index')->with('error', 'Please choose a different, active company.');
+        }
+
+        if (strtoupper($to->currency_code) !== strtoupper($from->currency_code)) {
+            return redirect()->route('bank_setting.index')
+                ->with('error', 'An account can only move to a company with the same currency (' . $from->currency_code . ').');
+        }
+
+        $move = DB::transaction(function () use ($bank_setting, $from, $to, $validated) {
+            $account = BankSetting::where('id', $bank_setting->id)->lockForUpdate()->firstOrFail();
+            $oldBank = $account->bank; // withTrashed relation
+
+            // Each company has its own bank list: reuse the same bank in the new company, or copy it there
+            $newBank = Bank::where('country_id', $to->id)
+                ->where('short_name', $oldBank->short_name ?? '')
+                ->first();
+
+            if (!$newBank) {
+                $newBank = Bank::create([
+                    'bank_name'     => $oldBank->bank_name ?? 'Bank',
+                    'short_name'    => $oldBank->short_name ?? 'BANK',
+                    'country_id'    => $to->id,
+                    'created_by_id' => Auth::id(),
+                    'is_active'     => 1,
+                ]);
+            }
+
+            $account->update([
+                'country_id' => $to->id,
+                'bank_id'    => $newBank->id,
+            ]);
+
+            // The account's whole history follows it (soft-deleted rows included)
+            $txCount = DB::table('transactions')->where('bank_setting_id', $account->id)->update(['country_id' => $to->id]);
+            foreach (['bank_logs', 'bank_snapshots', 'provider_settlements', 'merchant_settlements'] as $table) {
+                DB::table($table)->where('bank_setting_id', $account->id)->update(['country_id' => $to->id]);
+            }
+
+            // Purposes used by this account stay selectable in the new company
+            $purposeIds = DB::table('transactions')
+                ->where('bank_setting_id', $account->id)
+                ->distinct()
+                ->pluck('purpose_id');
+            Purpose::whereIn('id', $purposeIds)->where('is_global', false)->get()
+                ->each(fn ($purpose) => $purpose->countries()->syncWithoutDetaching([$to->id]));
+
+            return BankSettingMove::create([
+                'bank_setting_id'   => $account->id,
+                'from_country_id'   => $from->id,
+                'to_country_id'     => $to->id,
+                'from_bank_id'      => $oldBank->id ?? null,
+                'to_bank_id'        => $newBank->id,
+                'balance'           => $account->amount,
+                'transaction_count' => $txCount,
+                'remark'            => $validated['remark'] ?? null,
+                'moved_by_id'       => Auth::id(),
+            ]);
+        });
+
+        return redirect()->route('bank_setting.index')->with('success',
+            'Bank account (' . $bank_setting->owner_name . ') moved from ' . $from->label . ' to ' . $to->label
+            . ' with ' . $move->transaction_count . ' transaction(s). Balance ' . number_format($move->balance, 2) . '.');
     }
 
     public function active(BankSetting $bank_setting)

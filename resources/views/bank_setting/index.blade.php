@@ -78,7 +78,7 @@
                             </td>
                             <!-- Bank Account column format -->
                             <td><strong>{{ $setting->owner_name }} - {{ $setting->bank->short_name ?? '-' }} - {{ number_format($setting->amount, 2) }}</strong></td>
-                            <td>{{ $setting->country->currency_code ?? '-' }}</td>
+                            <td>{{ $setting->country->label ?? '-' }}</td>
                             <td>{{ number_format($setting->capital, 2) }}</td>
 
                             <!-- Clickable Amount Column to trigger adjustment modal -->
@@ -117,6 +117,29 @@
                                                 <i class="bx bx-check-circle"></i>Activate
                                             </button>
                                         </form>
+                                    @endif
+
+                                    @php
+                                        $targets = ($moveTargets[$setting->country->currency_code ?? ''] ?? collect())
+                                            ->where('id', '!=', $setting->country_id)
+                                            ->map(fn ($c) => ['id' => $c->id, 'label' => $c->label])
+                                            ->values();
+                                        $moveHistory = $setting->moves->map(fn ($m) => [
+                                            'date'    => $m->created_at->format('d/m/Y H:i'),
+                                            'from'    => $m->fromCountry->label ?? '-',
+                                            'to'      => $m->toCountry->label ?? '-',
+                                            'balance' => number_format($m->balance, 2),
+                                            'by'      => $m->movedBy->name ?? '-',
+                                            'remark'  => $m->remark,
+                                        ])->values();
+                                        $moveName = $setting->owner_name . ' - ' . ($setting->bank->short_name ?? '') . ' - ' . number_format($setting->amount, 2);
+                                        $moveFrom = $setting->country->label ?? '-';
+                                    @endphp
+                                    @if($targets->isNotEmpty() || $moveHistory->isNotEmpty())
+                                        <button type="button" class="btn btn-label-info btn-sm me-2" title="Move to another company"
+                                                onclick='openMoveModal({{ $setting->id }}, @json($moveName), @json($moveFrom), @json($targets), @json($moveHistory))'>
+                                            <i class="bx bx-transfer-alt"></i>Move
+                                        </button>
                                     @endif
 
                                     <button type="button" class="btn btn-label-danger btn-sm item-delete" onclick="if(confirm('Are you sure you want to delete?')){showLoading();window.location.href='{{ route('bank_setting.destroy',$setting) }}'}" title="Delete">
@@ -177,6 +200,100 @@
         </form>
     </div>
 </div>
+
+<!-- Move Account Modal -->
+<div class="modal fade" id="moveModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document">
+        <form id="moveForm" method="POST" action="{{ route('bank_setting.move', 'PLACEHOLDER') }}"
+              onsubmit="if(!confirm('Move this account and ALL its transactions to the selected company? The current company will no longer see it.')){return false;} showLoading();">
+            @csrf
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Move Account to Another Company</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="mb-1"><strong id="moveAccountName"></strong></p>
+                    <p class="text-muted mb-3">Current company: <span id="moveFromCompany"></span></p>
+
+                    <div id="moveFields">
+                        <div class="mb-3">
+                            <label class="form-label">Move to</label>
+                            <select class="form-select" name="to_country_id" id="moveTarget" required></select>
+                            <small class="text-muted">The account moves with all its transactions, logs, snapshots and settlements. Balance stays the same. You can move it back later.</small>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Remark</label>
+                            <textarea class="form-control" name="remark" rows="2" placeholder="Reason for moving..."></textarea>
+                        </div>
+                    </div>
+                    <div id="moveNoTarget" class="alert alert-warning d-none">No other active company uses this currency.</div>
+
+                    <h6 class="mt-4">Move History</h6>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered">
+                            <thead>
+                                <tr><th>Date</th><th>From</th><th>To</th><th>Balance</th><th>By</th><th>Remark</th></tr>
+                            </thead>
+                            <tbody id="moveHistory"></tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-label-secondary" data-bs-dismiss="modal">Close</button>
+                    <button type="submit" class="btn btn-primary" id="moveSubmit">Move Account</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+    function openMoveModal(bankSettingId, accountName, fromCompany, targets, history) {
+        document.getElementById('moveAccountName').innerText = accountName;
+        document.getElementById('moveFromCompany').innerText = fromCompany;
+
+        const select = document.getElementById('moveTarget');
+        select.innerHTML = '';
+        targets.forEach(function (t) {
+            const opt = document.createElement('option');
+            opt.value = t.id;
+            opt.textContent = t.label;
+            select.appendChild(opt);
+        });
+        const hasTarget = targets.length > 0;
+        document.getElementById('moveFields').classList.toggle('d-none', !hasTarget);
+        document.getElementById('moveNoTarget').classList.toggle('d-none', hasTarget);
+        document.getElementById('moveSubmit').classList.toggle('d-none', !hasTarget);
+        select.disabled = !hasTarget;
+
+        const tbody = document.getElementById('moveHistory');
+        tbody.innerHTML = '';
+        if (history.length === 0) {
+            const tr = document.createElement('tr');
+            const td = document.createElement('td');
+            td.colSpan = 6;
+            td.className = 'text-center text-muted';
+            td.textContent = 'Never moved';
+            tr.appendChild(td);
+            tbody.appendChild(tr);
+        }
+        history.forEach(function (h) {
+            const tr = document.createElement('tr');
+            [h.date, h.from, h.to, h.balance, h.by, h.remark || ''].forEach(function (v) {
+                const td = document.createElement('td');
+                td.textContent = v;
+                tr.appendChild(td);
+            });
+            tbody.appendChild(tr);
+        });
+
+        const baseRoute = "{{ route('bank_setting.move', 'PLACEHOLDER') }}";
+        document.getElementById('moveForm').action = baseRoute.replace('PLACEHOLDER', bankSettingId);
+
+        new bootstrap.Modal(document.getElementById('moveModal')).show();
+    }
+</script>
 
 <script>
     function openAmountModal(bankSettingId, currentAmount, bankInfo) {

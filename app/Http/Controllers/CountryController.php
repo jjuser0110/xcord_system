@@ -8,6 +8,7 @@ use App\Models\Country;
 use App\Models\Purpose;
 use App\Models\Transaction;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\Support\Facades\Auth;
 
 // Master Setting just open for superadmin
@@ -40,8 +41,9 @@ class CountryController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'currency_code' => 'required|string|max:255|unique:countries,currency_code',
+            // Two companies may share a currency (e.g. two MYR companies), so the name tells them apart
+            'name' => ['required', 'string', 'max:255', Rule::unique('countries', 'name')->whereNull('deleted_at')],
+            'currency_code' => 'required|string|max:255',
         ]);
 
         Country::create([
@@ -66,8 +68,8 @@ class CountryController extends Controller
     public function update(Request $request, Country $country)
     {
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'currency_code' => 'required|string|max:255|unique:countries,currency_code,' . $country->id,
+            'name' => ['required', 'string', 'max:255', Rule::unique('countries', 'name')->ignore($country->id)->whereNull('deleted_at')],
+            'currency_code' => 'required|string|max:255',
         ]);
 
         $country->update($validated);
