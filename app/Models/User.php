@@ -55,6 +55,46 @@ class User extends Authenticatable
         'email_verified_at' => 'datetime',
     ];
 
+    public function isSuperAdmin(): bool
+    {
+        return $this->role_id === 1
+            || optional($this->role)->name === 'superadmin'
+            || optional($this->role)->title === 'Super Admin';
+    }
+
+    /**
+     * Companies (countries) this staff may view, besides or including their main country_id.
+     */
+    public function countries()
+    {
+        return $this->belongsToMany(Country::class, 'country_user', 'user_id', 'country_id');
+    }
+
+    /**
+     * Ids of companies this user may view. Super Admin sees everything (null).
+     */
+    public function allowedCountryIds(): ?array
+    {
+        if ($this->isSuperAdmin()) {
+            return null;
+        }
+
+        return $this->countries()->pluck('countries.id')
+            ->push($this->country_id)
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    public function canViewCountry($countryId): bool
+    {
+        $allowed = $this->allowedCountryIds();
+
+        return $allowed === null || in_array((int) $countryId, $allowed, true);
+    }
+
     public function role()
     {
         return $this->belongsTo('App\Models\Role');

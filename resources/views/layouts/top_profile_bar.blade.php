@@ -22,8 +22,13 @@
 
                 <ul class="navbar-nav flex-row align-items-center ms-auto">
                   <!-- Country Switcher / Display -->
-                  <li class="nav-item {{ (optional(Auth::user()->role)->title == 'Super Admin' || (optional(Auth::user()->role)->name == 'superadmin')) ? 'dropdown' : '' }} me-2 me-xl-0">
-                    @if(optional(Auth::user()->role)->title == 'Super Admin' || (optional(Auth::user()->role)->name == 'superadmin'))
+                  @php
+                      // Super Admin sees every company; staff see only the companies given to them
+                      $switchAllowedIds = Auth::user()->allowedCountryIds();
+                      $canSwitchCountry = $switchAllowedIds === null || count($switchAllowedIds) > 1;
+                  @endphp
+                  <li class="nav-item {{ $canSwitchCountry ? 'dropdown' : '' }} me-2 me-xl-0">
+                    @if($canSwitchCountry)
                     <!-- Superadmin: Interactive Dropdown Switcher -->
                     <a class="nav-link dropdown-toggle hide-arrow d-flex align-items-center" href="javascript:void(0);" data-bs-toggle="dropdown">
                         <span class="badge bg-label-primary p-1 me-1">
@@ -46,14 +51,16 @@
                         <li>
                         <a class="dropdown-item d-flex justify-content-between align-items-center {{ (session('active_country_id') === 'no') ? 'active' : '' }}"
                             href="{{ route('country.switch', 'no') }}">
-                            <span class="align-middle fw-bold">See All (All Countries)</span>
+                            <span class="align-middle fw-bold">{{ $switchAllowedIds === null ? 'See All (All Countries)' : 'See All (My Companies)' }}</span>
                             <span class="badge bg-secondary text-white ms-2">ALL</span>
                         </a>
                         </li>
                         <li><div class="dropdown-divider my-1"></div></li>
 
                         @php
-                            $availableCountries = \App\Models\Country::where('is_active', 1)->get();
+                            $availableCountries = \App\Models\Country::where('is_active', 1)
+                                ->when($switchAllowedIds !== null, fn ($q) => $q->whereIn('id', $switchAllowedIds))
+                                ->get();
                         @endphp
 
                         @foreach($availableCountries as $country)

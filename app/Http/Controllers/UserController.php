@@ -77,7 +77,10 @@ class UserController extends Controller
 
         //$companyStaffRole = Bouncer::role()->where('name', 'company_staff')->first();
 
-        return view('user.create', compact('countries', 'disableCountry', 'roles'));
+        $allCountries = Country::where('is_active', 1)->orderBy('name')->get();
+        $viewCountryIds = [];
+
+        return view('user.create', compact('countries', 'disableCountry', 'roles', 'allCountries', 'viewCountryIds'));
     }
 
     public function store(Request $request)
@@ -89,6 +92,8 @@ class UserController extends Controller
             'password'   => 'required|string|min:6',
             'role_id'    => 'required|integer|exists:roles,id',
             'country_id' => 'required|exists:countries,id',
+            'view_country_ids'   => 'nullable|array',
+            'view_country_ids.*' => 'integer|exists:countries,id',
         ]);
 
         //$companyStaffRole = Role::getCompanyStaffRoleId();
@@ -107,6 +112,8 @@ class UserController extends Controller
         if ($role) {
             $user->assign($role);
         }
+
+        $this->syncViewCountries($user, $validated);
 
         return redirect()->route('user.index')->withSuccess('User created successfully.');
     }
@@ -127,7 +134,10 @@ class UserController extends Controller
         //$companyStaffRole = Bouncer::role()->where('name', 'company_staff')->first();
         $roles = Bouncer::role()->whereIn('name', ['company_staff', 'staff_viewer'])->get();
 
-        return view('user.create', compact('user', 'countries', 'disableCountry', 'roles'));
+        $allCountries = Country::where('is_active', 1)->orderBy('name')->get();
+        $viewCountryIds = $user->countries()->pluck('countries.id')->all();
+
+        return view('user.create', compact('user', 'countries', 'disableCountry', 'roles', 'allCountries', 'viewCountryIds'));
     }
 
     public function update(Request $request, User $user)
@@ -139,6 +149,8 @@ class UserController extends Controller
             'password'   => 'nullable|string|min:6',
             'role_id'    => 'required|integer|exists:roles,id',
             'country_id' => 'required|exists:countries,id',
+            'view_country_ids'   => 'nullable|array',
+            'view_country_ids.*' => 'integer|exists:countries,id',
         ]);
 
         //$companyStaffRole = Role::getCompanyStaffRoleId();
@@ -149,6 +161,8 @@ class UserController extends Controller
             'role_id'    => $validated['role_id'],
             'country_id' => $validated['country_id'],
         ]);
+
+        $this->syncViewCountries($user, $validated);
 
         if ($request->filled('password')) {
             $user->update([
@@ -185,5 +199,19 @@ class UserController extends Controller
         $user->delete();
 
         return redirect()->route('user.index')->withSuccess('User deleted successfully.');
+    }
+
+    /**
+     * Companies this staff may view: their main company plus the extra ones ticked on the form.
+     */
+    private function syncViewCountries(User $user, array $validated): void
+    {
+        $ids = collect($validated['view_country_ids'] ?? [])
+            ->push($validated['country_id'])
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->all();
+
+        $user->countries()->sync($ids);
     }
 }

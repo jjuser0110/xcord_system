@@ -24,7 +24,7 @@ class CountryController extends Controller
                 }
             }
             return $next($request);
-        });
+        })->except(['switch']); // switch checks its own access: staff may switch between their companies
     }
 
     public function index()
@@ -104,17 +104,18 @@ class CountryController extends Controller
     public function switch($id)
     {
         $user = Auth::user();
+        $allowed = $user->allowedCountryIds(); // null = Super Admin, sees everything
 
-        if (!optional($user->role)->title == 'Super Admin' && !$user->hasRole('Super Admin')) {
-            abort(403, 'Unauthorized action.');
-        }
-
-        // Handle "See All" selection
+        // Handle "See All" selection (staff: all of *their* companies)
         if ($id === 'no') {
+            if ($allowed !== null && count($allowed) < 2) {
+                abort(403, 'Unauthorized action.');
+            }
+
             session([
                 'active_country_id'   => 'no',
                 'active_country_code' => 'ALL',
-                'active_country_name' => 'All Countries'
+                'active_country_name' => $allowed === null ? 'All Countries' : 'All My Companies'
             ]);
 
             return redirect($this->stayOnPage())->with('success', 'Switched context to All Countries');
@@ -122,6 +123,10 @@ class CountryController extends Controller
 
         // Handle normal country switch
         $country = Country::where('id', $id)->where('is_active', 1)->firstOrFail();
+
+        if (!$user->canViewCountry($country->id)) {
+            abort(403, 'Unauthorized action.');
+        }
 
         session([
             'active_country_id'   => $country->id,

@@ -92,6 +92,21 @@
                     @endif
                 </div>
 
+                <div class="col-12">
+                    <label class="form-label">Can also view</label>
+                    <div class="d-flex flex-wrap gap-4">
+                        @foreach($allCountries as $country)
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" name="view_country_ids[]" value="{{ $country->id }}"
+                                       id="view_country_{{ $country->id }}"
+                                       {{ in_array($country->id, old('view_country_ids', $viewCountryIds ?? [])) ? 'checked' : '' }}>
+                                <label class="form-check-label" for="view_country_{{ $country->id }}">{{ $country->label }}</label>
+                            </div>
+                        @endforeach
+                    </div>
+                    <small class="text-muted">The main country above is always included. Tick more to let this staff switch between companies.</small>
+                </div>
+
                 <hr>
                 <div class="col-12">
                     <button type="submit" name="submitButton" class="btn btn-primary">Submit</button>
