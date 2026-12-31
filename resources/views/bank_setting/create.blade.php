@@ -79,12 +79,12 @@
                         <input type="hidden" name="country_id" id="country_id" value="{{ $bank_setting->country_id ?? '' }}">
                     </div>
 
-                    <!-- Owner Name (Locked on Edit) -->
+                    <!-- Owner Name -->
                     <div class="col-md-6">
                         <label class="form-label">Owner Name</label>
-                        <input type="text" class="form-control {{ isset($bank_setting) ? 'bg-light' : '' }}"
-                               name="owner_name" value="{{ $bank_setting->owner_name ?? '' }}"
-                               {{ isset($bank_setting) ? 'readonly' : 'required' }} />
+                        <input type="text" class="form-control"
+                               name="owner_name" value="{{ old('owner_name', $bank_setting->owner_name ?? '') }}"
+                               maxlength="255" required />
                     </div>
 
                     <!-- Capital / Initial Balance -->
